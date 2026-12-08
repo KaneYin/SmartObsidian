@@ -37,6 +37,7 @@ env/
 docs/tutorials/
 
 # Private planning and agent-session artifacts
+docs/plans/
 docs/superpowers/
 AgentsOut/
 
@@ -49,3 +50,4 @@ npm-debug.log*
 
 # Agents related
 **/CLAUDE.md
+.claude/

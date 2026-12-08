@@ -1,198 +1,113 @@
-# Weft
+# SmartObsidian
 
-Weft is a local-first assistant over an Obsidian Markdown vault. Index a vault,
-then ask questions from the CLI or use a small interactive terminal menu. Weft
-keeps advanced retrieval controls available without requiring normal users to
-understand them.
+A private AI assistant for personal notes. It answers questions from an
+[Obsidian](https://obsidian.md) vault, cites the notes behind each answer, and can run
+entirely offline.
 
-Implemented milestones:
+The Python package and command are named `weft`.
 
-- M0: local indexing and retrieval-augmented questions;
-- M1: one-hop graph-aware retrieval, with `--no-graph` for comparison;
-- M2: local inferred-link suggestions, an append-only proposal ledger, and an
-  optional payload-logged Claude rationale.
-- M3.0: durable agent memory — explicit `remember` of preferences/facts/
-  decisions/agent-tasks plus an episodic log, recalled into `ask` across sessions.
-- M3.1: inferred-with-confirmation memory — `memory suggest` mines the episodic
-  log into proposals you `accept`/`reject`, plus a read-only `_memory.md` mirror.
-- M5.0: a pluggable provider layer so reasoning can run on a local open-weight
-  model (Ollama) fully offline, or on a remote API, chosen by GPU capability.
-- CRAG Task 1 benchmark adapter: ephemeral retrieval over CRAG's cached web pages
-  with local Ollama generation and no remote fallback.
-- intent-based `fast`, `balanced`, and `best` retrieval modes shared by CLI,
-  TUI, and REST adapters;
-- a dependency-free interactive terminal menu for ask, chat, index, suggestions,
-  and settings.
+## How it works
 
-The background daemon, automatic note edits, and scheduling remain future work.
+1. **Index.** Notes are split into chunks and embedded locally. Private folders are
+   skipped before any file is read.
+2. **Search.** Semantic search, keyword search (BM25), and links between notes each
+   suggest candidates, which are merged by reciprocal rank fusion. A cross-encoder can
+   then rerank them.
+3. **Answer.** Only the selected chunks go to the language model, either a local one
+   through [Ollama](https://ollama.com) or a remote API.
 
-## Setup
+Three modes trade speed for accuracy:
+
+| Mode | Semantic + links | Keyword | Reranking |
+|---|:---:|:---:|:---:|
+| `fast` | ✓ | | |
+| `balanced` (default) | ✓ | ✓ | |
+| `best` | ✓ | ✓ | ✓ |
+
+## Results
+
+Search quality on [SciFact](https://github.com/allenai/scifact): 300 scientific claims,
+each matched against 5,183 paper abstracts.
+
+| Search | nDCG@10 | Recall@10 | Top-1 accuracy |
+|---|---:|---:|---:|
+| Semantic only | 0.645 | 78.3% | 50.3% |
+| Keyword only | 0.664 | 78.5% | 54.3% |
+| Hybrid | **0.680\*** | 82.1% | 52.7% |
+| Semantic + reranking | **0.691\*** | 81.0% | **58.7%\*** |
+| Hybrid + reranking | **0.688\*** | 81.3% | **57.7%\*** |
+
+\* Better than semantic only: the 95% paired bootstrap interval excludes zero.
+
+Hybrid search improves on semantic search, but adds nothing measurable once results are
+reranked. Settings are the defaults and were not tuned on these claims. Note links and
+generated answers are not part of this test. To reproduce:
 
 ```bash
-uv sync --extra dev
+uv run python -m weft.benchmarks.scifact
 ```
-
-Set the API key used by `weft ask` and optional suggestion rationales:
-
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-```
-
-To run fully offline instead, install [Ollama](https://ollama.com), then select
-the local provider and pull a model sized for your GPU:
-
-```bash
-uv run weft config set provider ollama   # persists to .weft/config.toml
-uv run weft models list                  # tiers + the pick for your GPU
-uv run weft models pull                  # pulls the recommended model (confirms first)
-```
-
-Selection precedence is CLI flags > `WEFT_*` env vars > `.weft/config.toml` >
-GPU default. API keys are read from the environment and never written to config.
 
 ## Quick start
 
-```bash
-uv run weft index "/path/to/your/Vault"
-uv run weft
-```
-
-Bare `weft` opens the interactive menu:
-
-```text
-Ask vault
-Chat
-Index vault
-Discover links
-Settings
-Exit
-```
-
-For automation, the primary commands remain:
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv run weft ask "What architectural decisions did I make?"
-uv run weft chat
-uv run weft suggest "/path/to/your/Vault"
+git clone https://github.com/KaneYin/SmartObsidian.git
+cd SmartObsidian
+uv sync --extra dev
 ```
 
-If the key is stored in `.env`, protect it before sourcing it:
+Choose a language model. To stay offline, install Ollama, then:
 
 ```bash
-chmod 600 .env
-set -a
-source .env
-set +a
+uv run weft config set provider ollama
+uv run weft models pull        # recommends a model for your GPU and asks first
 ```
 
-## Index with a privacy policy
+Or use a remote API:
+
+```bash
+uv run weft config set provider anthropic
+export ANTHROPIC_API_KEY=...
+```
+
+Then index a vault and ask:
 
 ```bash
 uv run weft index "/path/to/your/Vault"
-```
-
-Secure defaults exclude `Private/`, `.obsidian/`, `.trash/`, and `.weft/` before
-any file is read or embedded. Vault symlinks are rejected rather than followed.
-
-Privacy options are repeatable:
-
-```bash
-uv run weft index "/path/to/Vault" \
-  --include Projects \
-  --exclude Projects/Client-A \
-  --redact 'sk-ant-[A-Za-z0-9_-]+'
-```
-
-- `--include PATH` creates an allowlist of relative Vault paths.
-- `--exclude PATH` adds a relative path to the default exclusions.
-- `--redact REGEX` replaces matches with `[REDACTED]` before parsing,
-  embedding, or persistence.
-- `--include-private` is an explicit opt-in that removes the default `Private/`
-  exclusion. Retrieved Private content may then be sent to Claude.
-
-Re-index after changing the privacy policy. The effective policy and canonical
-Vault path are stored in the private `index.manifest.json` sidecar.
-
-## Ask
-
-```bash
 uv run weft ask "What did I decide about X?"
-uv run weft ask "What are my priorities?" --mode fast
 uv run weft ask "What are my priorities?" --mode best
 ```
 
-`balanced` is the initial default. `fast` uses a smaller vector-first pipeline,
-`balanced` adds hybrid and memory-query retrieval, and `best` adds cross-encoder
-reranking. The configured default can be changed with:
+| Command | Purpose |
+|---|---|
+| `weft` | Interactive menu |
+| `weft ask` | Ask one question |
+| `weft chat` | Multi-turn conversation |
+| `weft suggest` | Propose missing links between notes, for review |
+| `weft remember` | Save a preference, fact, or decision for later questions |
+
+## Privacy
+
+- Search always runs locally. With a remote provider, only the retrieved chunks, your
+  question, and any saved memory or chat history it uses are sent.
+- `Private/`, `.obsidian/`, `.trash/`, and `.weft/` are excluded by default. Use
+  `--include`, `--exclude`, and `--redact` to adjust what is indexed.
+- Symbolic links inside a vault are refused.
+- Local data lives in `.weft/`, readable only by you. It contains note text and a log of
+  every prompt sent to a model, so treat it as sensitive.
+
+## Tests
 
 ```bash
-uv run weft config set mode best
+uv run --extra dev pytest
 ```
 
-Advanced options still override a mode when needed:
+## Documentation
 
-```bash
-uv run weft ask "What are my priorities?" --mode best --k 12 --no-rerank
-```
-
-Only retrieved, already-filtered chunks are sent to the selected provider. The
-exact outbound system prompt and payload are appended to
-`.weft/api-log.jsonl` with mode `0600`; treat that audit log as sensitive.
-See the [advanced CLI reference](docs/how-to/cli-command-reference.md) for
-retrieval tuning, benchmarking, memory administration, and server commands.
-
-## Suggest links
-
-```bash
-uv run weft suggest "/path/to/your/Vault"
-uv run weft suggest "/path/to/your/Vault" --rationale
-```
-
-Suggestions are generated locally unless `--rationale` is used. The command:
-
-- verifies that the index was built from the same canonical Vault;
-- leaves an existing `_inbox.md` unchanged by default;
-- leaves the inbox unchanged when there are no new suggestions;
-- never follows an `_inbox.md` symlink;
-- requires `--overwrite-inbox` to replace an existing regular inbox.
-
-Review or move the existing inbox before another run whenever possible. The
-checkboxes are still display-only; accept/reject state is planned for M3.
-
-## Local artifacts
-
-The default `.weft/` directory contains:
-
-```text
-.weft/index.npz
-.weft/index.json
-.weft/index.graph.json
-.weft/index.manifest.json
-.weft/suggestions.jsonl
-.weft/api-log.jsonl
-.weft/config.toml
-.weft/memory.jsonl
-.weft/episodes.jsonl
-.weft/memory-proposals.jsonl
-```
-
-The JSON index contains redacted note text and the API log contains exact remote
-payloads. Weft creates or refreshes these files as `0600` and `.weft/` as `0700`.
-They are ignored by Git, but filesystem permissions and backups still matter.
-
-## Test
-
-```bash
-UV_CACHE_DIR=/tmp/weft-uv-cache uv run --extra dev pytest
-```
-
-To evaluate general RAG behavior against CRAG Task 1, see
-[Run CRAG Task 1 with local Ollama](docs/how-to/run-crag-benchmark.md). The
-adapter implements CRAG's `get_batch_size()` and `batch_generate_answer()` model
-contract without mixing benchmark pages into the user's Obsidian index. A
-lightweight `weft benchmark crag <dataset>` runner can use Ollama for both answer
-generation and an approximate local judge.
-
-See [the August 2026 security hardening record](docs/security/2026-08-08-security-hardening.md)
-for the threat model, root causes, behavior changes, dependency advisories, and
-remaining limitations.
+- [Setup and CLI guide](docs/how-to/configure-env-and-use-cli.md)
+- [Command reference](docs/how-to/cli-command-reference.md)
+- [Changing model providers](docs/how-to/change-model-providers.md)
+- [Running the CRAG benchmark](docs/how-to/run-crag-benchmark.md)
+- [Security notes](docs/security/2026-08-08-security-hardening.md)
+- [Design documents](docs/design/)

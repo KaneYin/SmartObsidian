@@ -67,7 +67,7 @@ Install Weft into the environment used by a CRAG checkout:
 
 ```bash
 cd /path/to/CRAG
-python -m pip install -e /Users/kane/Dev/AgentDevelopment
+python -m pip install -e /path/to/SmartObsidian
 ```
 
 Set CRAG's `models/user_config.py` to:

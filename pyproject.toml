@@ -1,7 +1,8 @@
 [project]
 name = "weft"
 version = "0.0.1"
-description = "Local-first agent over an Obsidian vault: local embeddings + Claude reasoning."
+description = "A private AI assistant that answers questions from an Obsidian vault and cites its sources."
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=0.40",

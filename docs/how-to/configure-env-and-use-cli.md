@@ -18,7 +18,7 @@ for `ask` or `suggest --rationale`.
 From the current repository root:
 
 ```bash
-cd /Users/kane/Dev/AgentDevelopment
+cd /path/to/SmartObsidian
 uv sync --extra dev
 ```
 
@@ -485,7 +485,7 @@ stat -f '%Sp %N' .env .weft .weft/*
 ## Typical secure session
 
 ```bash
-cd /Users/kane/Dev/AgentDevelopment
+cd /path/to/SmartObsidian
 
 chmod 600 .env
 set -a
